@@ -1,4 +1,5 @@
 import express from "express";
+import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import cors from "cors";
 import morgan from "morgan";
@@ -14,6 +15,7 @@ import { auditLogMiddleware } from "./middlewares/auditLog.middleware";
 
 import testRoutes from "./routes/test.routes";
 import efRoutes from "./routes/modules/ef_factor/ef.routes";
+import testEfRoutes from "./routes/modules/ef_factor/test.ef.routes";
 import processMasterRoutes from "./routes/modules/process_master/process_master.routes";
 
 import { swaggerServe, swaggerSetup } from "./config/swagger";
@@ -28,6 +30,7 @@ app.use(helmet());
 
 // REQUEST PARSER
 app.use(express.json({ limit: "20kb" }));
+app.use(cookieParser());
 
 // REQUEST CONTEXT / CORRELATION ID
 app.use(requestMiddleware);
@@ -154,6 +157,7 @@ app.get("/health", (_req, res) => {
 
 // Test Routes
 app.use("/api/v1/test", testRoutes);
+app.use("/api/v1/test/ef", testEfRoutes);
 
 // Emission Factor Routes
 app.use("/api/v1/ef", efRoutes);
