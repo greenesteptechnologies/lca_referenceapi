@@ -110,45 +110,59 @@ export const getEmissionFactorDashbaord = asyncHandler(
 
 export const getEmissionFactorList = asyncHandler(
   async (req: Request, res: Response) => {
+    const isSuperAdmin = req.user?.Role === "SUPER_ADMIN";
     const {
-      searchText = null,
-      efType = null,
-      scopeLevel = null,
-      isActive = null,
-      sourceId = null,
+      searchText,
+      efType,
+      scopeLevel,
+      isActive,
+      sourceId,
       pageNo = 1,
       pageSize = 20,
     } = req.query;
 
     const pool = await getPool();
 
-    const result = await pool
-      .request()
-      .input("SearchText", searchText)
-      .input("EFType", efType)
-      .input("ScopeLevel", scopeLevel)
-      .input(
-        "IsActive",
-        isActive !== null && isActive !== undefined ? Number(isActive) : null,
-      )
-      .input("SourceID", sourceId ? Number(sourceId) : null)
-      .input("PageNo", Number(pageNo))
-      .input("PageSize", Number(pageSize))
-      .execute("lca_common.gs_GetEmissionFactorList");
+    const request = pool.request();
+    if (searchText !== undefined) request.input("SearchText", searchText);
+    if (efType !== undefined) request.input("EFType", efType);
+    if (scopeLevel !== undefined) request.input("ScopeLevel", scopeLevel);
+    if (isActive !== undefined && isActive !== "") {
+      request.input("IsActive", Number(isActive));
+    }
+    if (sourceId !== undefined && sourceId !== "") {
+      request.input("SourceID", Number(sourceId));
+    }
+
+    if (!isSuperAdmin) {
+      request
+        .input("PageNo", Number(pageNo))
+        .input("PageSize", Number(pageSize))
+        .input("TenantID", sql.BigInt, req.user?.CompanyId);
+    }
+
+    const result = await request.execute(
+      "lca_common.gs_GetEmissionFactorList",
+    );
 
     const rows = result.recordset ?? [];
 
     const totalRecords = rows.length > 0 ? rows[0].TotalRecords : 0;
+    const responsePageNo = isSuperAdmin ? 1 : Number(pageNo);
+    const responsePageSize = isSuperAdmin ? rows.length : Number(pageSize);
+    const totalPages = isSuperAdmin
+      ? Number(totalRecords > 0)
+      : Math.ceil(totalRecords / responsePageSize);
 
     res.json(
       successResponse(
         {
           items: rows,
           pagination: {
-            pageNo: Number(pageNo),
-            pageSize: Number(pageSize),
+            pageNo: responsePageNo,
+            pageSize: responsePageSize,
             totalRecords,
-            totalPages: Math.ceil(totalRecords / Number(pageSize)),
+            totalPages,
           },
         },
         "Emission factor list fetched",
@@ -192,8 +206,22 @@ export const getEmissionFactorSetup = asyncHandler(
 
 export const saveEmissionFactor = asyncHandler(
   async (req: Request, res: Response) => {
+    const body = req.body ?? {};
+    if (Object.prototype.hasOwnProperty.call(body, "IsEnabledForCalculator")) {
+      return res
+        .status(400)
+        .json(
+          errorResponse(
+            "IsEnabledForCalculator is managed by the backend and cannot be set in a save request",
+            null,
+            "LIFECYCLE_FIELD_MANAGED",
+            "IsEnabledForCalculator",
+          ),
+        );
+    }
+
     const { IsProvisional, SaveDecision } =
-      req.body as EmissionFactorSaveDecision;
+      body as EmissionFactorSaveDecision;
     const hasIsProvisional =
       IsProvisional !== undefined && IsProvisional !== null;
     const hasSaveDecision = SaveDecision !== undefined && SaveDecision !== null;
@@ -203,7 +231,7 @@ export const saveEmissionFactor = asyncHandler(
 
     if (
       (hasIsProvisional && typeof IsProvisional !== "boolean") ||
-      (!hasIsProvisional && hasSaveDecision && !isSaveDecisionValid)
+      (hasSaveDecision && !isSaveDecisionValid)
     ) {
       return res
         .status(400)
@@ -213,6 +241,26 @@ export const saveEmissionFactor = asyncHandler(
             null,
             "INVALID_SAVE_DECISION",
             "IsProvisional",
+          ),
+        );
+    }
+
+    if (
+      hasIsProvisional &&
+      hasSaveDecision &&
+      ((SaveDecision.trim().toUpperCase() === "APPROVE" &&
+        IsProvisional !== false) ||
+        (SaveDecision.trim().toUpperCase() === "PROVISIONAL" &&
+          IsProvisional !== true))
+    ) {
+      return res
+        .status(400)
+        .json(
+          errorResponse(
+            "IsProvisional and SaveDecision must specify the same action",
+            null,
+            "INVALID_SAVE_DECISION",
+            "SaveDecision",
           ),
         );
     }
@@ -371,7 +419,7 @@ export const deleteEmissionFactor = asyncHandler(
           result: deleteResult[0] ?? {},
           auditLogs,
         },
-        "Emission factor deleted successfully",
+        "Emission factor deactivated successfully",
       ),
     );
   },
